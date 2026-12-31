@@ -127,6 +127,8 @@ pub enum Tick {
     Reread,
     /// Is there a new version?
     Update,
+    /// Stable releases of the original project, for information only.
+    Upstream,
     /// What an update has left behind can go.
     Clean,
     Save,
@@ -1172,6 +1174,7 @@ impl App {
                     self.after(Tick::Update, LOOK);
                 }
             }
+            Tick::Upstream => self.check_upstream(),
             Tick::Clean if self.st.update.busy() => {}
             Tick::Clean => crate::update::clean(),
             Tick::Save => self.save(),
@@ -1290,6 +1293,7 @@ impl App {
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
+                self.after(Tick::Upstream, 8000);
                 for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
                     self.later(t, 8000);
                 }
@@ -1935,6 +1939,7 @@ impl App {
             // Not at once, as many write in pieces.
             Msg::MoreLimits => self.after(Tick::Limits, 1000),
             Msg::Release(a) => self.newest(a),
+            Msg::Upstream(version) => self.upstream_result(version),
             Msg::Fetched(v) => {
                 if st.update.busy() {
                     st.update.stage = Stage::Fetching(v);
@@ -3409,6 +3414,8 @@ impl App {
         }
         // Whoever has just updated may ask at once what is new. Otherwise there is no hurry, and maybe no network yet.
         self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
+        self.st.upstream = store::load(&crate::update::upstream_file());
+        self.after(Tick::Upstream, 15_000);
         // By then the old copy has seen that this one is well.
         self.after(Tick::Clean, 40_000);
         let own = own.to_string();
@@ -3436,6 +3443,49 @@ impl App {
             // The only start there is when this was switched on after the program had started.
             self.later(Tick::Update, LOOK);
         }
+    }
+    /// An explicit check works even when automatic checks are off.
+    pub fn look_upstream(&mut self) {
+        if self.st.upstream_check != UpstreamCheck::Looking {
+            self.st.upstream_check = UpstreamCheck::Looking;
+            self.dirty |= topic::UPDATE;
+            crate::update::look_upstream(&self.link);
+        }
+    }
+    fn upstream_result(&mut self, version: Option<Version>) {
+        self.dirty |= topic::UPDATE;
+        let Some(version) = version else {
+            self.st.upstream_check = UpstreamCheck::Failed;
+            if self.st.cfg.general.checks_upstream() {
+                self.later(Tick::Upstream, 30 * 60_000);
+            }
+            return;
+        };
+        self.st.upstream_check = UpstreamCheck::Idle;
+        self.st.upstream.record(util::now(), version);
+        let _ = store::save(&crate::update::upstream_file(), &self.st.upstream);
+        self.check_upstream();
+    }
+    fn check_upstream(&mut self) {
+        if !self.st.cfg.general.checks_upstream() || self.st.upstream_check == UpstreamCheck::Looking {
+            return;
+        }
+        let due = self.st.upstream.due_in_ms(util::now());
+        if due == 0 {
+            self.look_upstream();
+            return;
+        }
+        self.later(Tick::Upstream, due);
+        // Don't overwrite another notification or count a quiet check as an announcement.
+        let mut news = self.st.upstream;
+        let Some(v) = news.tell() else { return };
+        if self.st.toast.is_some() || self.game || self.quiet() {
+            self.after(Tick::Upstream, 60_000);
+            return;
+        }
+        self.say_long(&tr("Original Smooth {} is available").replace("{}", &v.to_string()), tr("Click to see what is new"), To::Upstream);
+        self.st.upstream = news;
+        let _ = store::save(&crate::update::upstream_file(), &news);
     }
     fn newest(&mut self, a: Answer) {
         let u = &mut self.st.update;
@@ -3635,6 +3685,12 @@ impl App {
         }
         if now.general.updates && !was.general.updates {
             self.look_for_update();
+        }
+        if now.general.checks_upstream() != was.general.checks_upstream() {
+            self.cancel(Tick::Upstream);
+            if now.general.checks_upstream() {
+                self.after(Tick::Upstream, 0);
+            }
         }
         if was.feeds.github != now.feeds.github {
             self.st.github.clear();

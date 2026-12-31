@@ -3,14 +3,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
 
-/// Use the OLED fork for both update checks and accepted binaries, including with an existing config.
+/// Only the OLED fork can supply installable releases, including with an existing config.
 pub const REPO: &str = "ksemaj/smooth";
 /// The file of a release that is the program, for this processor. Older copies know the first name only.
 const FILE: &str = if cfg!(target_arch = "aarch64") { "smooth-arm64.exe" } else { "smooth.exe" };
 /// Nothing this program has a reason to be bigger than.
 pub const LARGEST: u64 = 64 << 20;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Version(pub u32, pub u32, pub u32);
 impl Version {
     /// `0.2.0`, also with a `v` in front. A beta has more after that and is not for everybody, so it is none.
@@ -27,6 +27,55 @@ impl Version {
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "{}.{}.{}", self.0, self.1, self.2)
+    }
+}
+
+/// The original Smooth is news only. Ignore all assets and links, and accept the same
+/// stable tag format as the fork's upstream workflow.
+pub fn upstream_version(json: &str) -> Option<Version> {
+    #[derive(Deserialize)]
+    struct Tag {
+        tag_name: String,
+        draft: bool,
+        prerelease: bool,
+    }
+    let tag: Tag = serde_json::from_str(json).ok()?;
+    if tag.draft || tag.prerelease {
+        return None;
+    }
+    let version = Version::parse(&tag.tag_name)?;
+    (tag.tag_name == format!("v{version}")).then_some(version)
+}
+
+/// Kept in `upstream.json`, separately from the OLED installer's own notifications.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Upstream {
+    /// Unix seconds of the last successful check.
+    pub checked: i64,
+    pub latest: Option<Version>,
+    pub told: Option<Version>,
+}
+impl Upstream {
+    /// Check immediately on first run or if the clock went back.
+    pub fn due_in_ms(&self, now: i64) -> u64 {
+        if self.latest.is_none() || self.checked <= 0 || self.checked > now {
+            return 0;
+        }
+        (86_400 - (now - self.checked)).max(0) as u64 * 1000
+    }
+    pub fn record(&mut self, now: i64, version: Version) {
+        self.checked = now;
+        self.latest = Some(version);
+    }
+    pub fn newer(&self) -> Option<Version> {
+        self.latest.filter(|v| *v > Version::own())
+    }
+    /// Call only when a notification can be shown, so a quiet check can still be announced later.
+    pub fn tell(&mut self) -> Option<Version> {
+        let v = self.newer().filter(|v| self.told.is_none_or(|t| t < *v))?;
+        self.told = Some(v);
+        Some(v)
     }
 }
 
@@ -208,6 +257,59 @@ mod tests {
     fn oled_rejects_upstream_binaries_and_release_pages() {
         assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/fursonek/smooth/releases/download/v0.3.0/smooth.exe".into()), None);
         assert_eq!(answer(|v| v["html_url"] = "https://github.com/fursonek/smooth/releases/tag/v0.3.0".into()), None);
+    }
+    #[test]
+    fn upstream_needs_only_a_stable_tag() {
+        let mut reply = serde_json::json!({"tag_name":"v1.2.3","draft":false,"prerelease":false});
+        assert_eq!(upstream_version(&reply.to_string()), Some(Version(1, 2, 3)));
+        reply["assets"] = serde_json::json!([{"browser_download_url":"https://example.com/smooth.exe"}]);
+        assert_eq!(upstream_version(&reply.to_string()), Some(Version(1, 2, 3)));
+        for flag in ["draft", "prerelease"] {
+            reply[flag] = true.into();
+            assert_eq!(upstream_version(&reply.to_string()), None);
+            reply[flag] = false.into();
+        }
+        for tag in ["v1.2.3-beta", "v1.2", "vv1.2.3", "1.2.3", " v1.2.3"] {
+            reply["tag_name"] = tag.into();
+            assert_eq!(upstream_version(&reply.to_string()), None);
+        }
+        assert_eq!(upstream_version(r#"{"tag_name":"v1.2.3"}"#), None);
+        assert_eq!(upstream_version("not JSON"), None);
+    }
+    #[test]
+    fn upstream_checks_daily_across_restarts() {
+        let now = 1_700_000_000;
+        let mut u = Upstream::default();
+        assert_eq!(u.due_in_ms(now), 0);
+        u.record(now, Version::own());
+        let u: Upstream = serde_json::from_str(&serde_json::to_string(&u).unwrap()).unwrap();
+        assert_eq!(u.due_in_ms(now), 86_400_000);
+        assert_eq!(u.due_in_ms(now + 86_399), 1000);
+        assert_eq!(u.due_in_ms(now + 86_400), 0);
+        assert_eq!(u.due_in_ms(now + 100_000), 0);
+        assert_eq!(u.due_in_ms(now - 1), 0);
+    }
+    #[test]
+    fn upstream_announces_only_newer_versions_once() {
+        let own = Version::own();
+        let next = Version(own.0, own.1, own.2 + 1);
+        let mut u = Upstream::default();
+        for v in [Version::default(), own] {
+            u.record(1, v);
+            assert_eq!(u.tell(), None);
+        }
+        u.record(2, next);
+        assert_eq!(u.newer(), Some(next));
+        assert_eq!(u.tell(), Some(next));
+        let mut u: Upstream = serde_json::from_str(&serde_json::to_string(&u).unwrap()).unwrap();
+        u.record(3, next);
+        assert_eq!(u.newer(), Some(next));
+        assert_eq!(u.tell(), None);
+        let later = Version(own.0, own.1 + 1, 0);
+        u.record(4, later);
+        assert_eq!(u.tell(), Some(later));
+        u.record(5, next);
+        assert_eq!(u.tell(), None);
     }
     #[test]
     fn told_once() {

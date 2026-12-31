@@ -326,6 +326,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.update = new_version(true);
             What::Settings(Page::About)
         }
+        "upstream" => {
+            let own = Version::own();
+            st.upstream.record(smooth_platform::util::now(), Version(own.0, own.1 + 1, 0));
+            What::Settings(Page::About)
+        }
         "newer" => {
             st.update = new_version(true);
             What::Home

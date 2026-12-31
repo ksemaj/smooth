@@ -429,6 +429,8 @@ pub struct General {
     pub welcomed: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
+    /// Also report stable releases of the original Smooth. Never install them.
+    pub upstream_alerts: bool,
 }
 
 /// Alt+Tab, unless it is left to Windows.
@@ -1102,6 +1104,10 @@ pub struct Ai {
 }
 
 impl General {
+    pub fn checks_upstream(&self) -> bool {
+        self.updates && self.upstream_alerts
+    }
+
     pub const SIZE_MIN: f32 = 70.0;
     pub const SIZE_MAX: f32 = 150.0;
     /// The size for a place on the slider. It moves in steps, so that a whole number is easy to hit.
@@ -1127,6 +1133,7 @@ impl Default for General {
             second_calendar: Calendar::Off,
             welcomed: false,
             updates: true,
+            upstream_alerts: true,
         }
     }
 }

@@ -26,6 +26,9 @@ pub enum Answer {
 pub fn memory_file() -> PathBuf {
     crate::app::file("update.json")
 }
+pub fn upstream_file() -> PathBuf {
+    crate::app::file("upstream.json")
+}
 fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
 }
@@ -54,6 +57,15 @@ pub fn look(link: &Link) {
             Err(e) if web::missing(&e) => Answer::Nothing,
             Err(_) => Answer::Silence,
         }));
+    });
+}
+
+/// The original Smooth can only send a version number to the UI.
+pub fn look_upstream(link: &Link) {
+    let link = link.clone();
+    thread("upstream", move || {
+        let version = web::get("https://api.github.com/repos/fursonek/smooth/releases/latest").ok().and_then(|json| release::upstream_version(&json));
+        link.send(Msg::Upstream(version));
     });
 }
 

@@ -17,6 +17,10 @@ The effect applies to Smooth's bar only. Windows high contrast takes priority. T
 
 ### Keeping the fork current
 
+**Settings → About → Original Smooth** shows the latest stable release from `fursonek/smooth` and the last successful check. Smooth OLED checks once every 24 hours while running, catches up after sleep or a restart, and tells you once per newer version. Open the alert to see the release notes link. Turn off **Daily release alerts** to stop these automatic checks, or use **Look again** to check manually. Turning off **Look for new versions** stops both automatic checks.
+
+Only releases from `ksemaj/smooth` can be installed by Smooth OLED. An alert for the original project means the changes are available to review. The OLED build still needs to be tested and merged.
+
 GitHub checks for stable upstream releases daily. When a newer version appears, the [update run](https://github.com/ksemaj/smooth/actions/workflows/upstream.yml) stages it on `updates/smooth` and tests it together with `oled` on Windows.
 Use the link in the run summary to open a pull request. Review it, resolve conflicts if needed, then choose **Create a merge commit** so the workflow remembers the upstream release.
 The next successful build on `oled` provides the updated executable. The workflow keeps this fork's GitHub Actions files. Review any upstream workflow changes separately.

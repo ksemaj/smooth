@@ -66,7 +66,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
         ui.p.icon(gl, q.cut_left(18.0), 15.0, if on { c.accent } else { c.dim });
         q.cut_left(11.0);
         ui.text(name, q, 13.0, if on { 600 } else { 400 }, c.text);
-        if x == Page::About && ui.st.update.newer().is_some() {
+        if x == Page::About && (ui.st.update.newer().is_some() || ui.st.cfg.general.checks_upstream() && ui.st.upstream.newer().is_some()) {
             ui.p.circle(r.right() - 14.0, r.cy(), 3.5, c.accent);
         }
     }
@@ -487,7 +487,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
-        Page::About => &["general.updates"],
+        Page::About => &["general.updates", "general.upstream_alerts"],
     }
 }
 /// What starts over with a page and what that is called. With About it is everything that is on a page.
@@ -1397,6 +1397,28 @@ fn about(l: &mut List) {
         (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
     }
     l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+    l.section(tr("Original Smooth"));
+    if cfg.general.updates {
+        l.toggle(tr("Daily release alerts"), tr("Check once a day. Only OLED builds can be installed here."), cfg.general.upstream_alerts, |c| c.general.upstream_alerts ^= true);
+    }
+    let feed = st.upstream;
+    let title = feed.latest.map_or_else(|| "fursonek/smooth".to_string(), |v| format!("fursonek/smooth · v{v}"));
+    match st.upstream_check {
+        UpstreamCheck::Looking => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
+        UpstreamCheck::Failed => l.button(&title, tr("GitHub does not answer"), tr("Look again"), Act::LookUpstream),
+        UpstreamCheck::Idle if feed.latest.is_some() && (1..=253_402_300_799).contains(&feed.checked) => {
+            let local = smooth_platform::util::to_local(feed.checked);
+            let date = smooth_platform::util::short_date(smooth_core::date::Date::of(local));
+            let checked = tr("looked at {}").replace("{}", &format!("{} · {date}", st.clock(minutes(local))));
+            l.button(&title, &checked, tr("Look again"), Act::LookUpstream);
+        }
+        UpstreamCheck::Idle => l.button(&title, "", tr("Look for a new one"), Act::LookUpstream),
+    }
+    if let Some(v) = feed.newer() {
+        let title = tr("Original Smooth {} is available").replace("{}", &v.to_string());
+        let notes = format!("https://github.com/fursonek/smooth/releases/tag/v{v}");
+        l.button(&title, "", tr("See what is new"), Act::Url(notes));
+    }
     l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
     l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
 }
@@ -1453,6 +1475,34 @@ fn short_url(u: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn upstream_checks_respect_existing_preferences_and_the_new_switch() {
+        assert!(Config::parse("[general]\nupdates = true").general.checks_upstream());
+        assert!(!Config::parse("[general]\nupdates = false").general.checks_upstream());
+        let c = Config::parse("[general]\nupstream_alerts = false");
+        assert!(c.general.updates);
+        assert!(!Config::parse(&c.text().unwrap()).general.checks_upstream());
+    }
+    #[test]
+    fn upstream_notification_opens_about_instead_of_the_installer() {
+        let note = smooth_platform::notify::Note {
+            id: 0,
+            app: String::new(),
+            aumid: String::new(),
+            title: String::new(),
+            body: String::new(),
+            at: 0,
+            face: None,
+            click: None,
+            source: None,
+            tray: None,
+            asks: false,
+        };
+        let mut toast = Toast { note, until: std::time::Instant::now(), to: To::Upstream };
+        assert!(matches!(crate::views::note::whole(&toast).1, Act::Open(What::Settings(Page::About))));
+        toast.to = To::Update;
+        assert!(matches!(crate::views::note::whole(&toast).1, Act::Open(What::Update)));
+    }
     #[test]
     fn every_setting_is_on_one_page_or_stays_when_all_start_over() {
         // What people have put together themselves, or what is not on a page at all.

@@ -13,7 +13,7 @@ use smooth_core::i18n::{self, tr};
 use smooth_core::ics::Event;
 use smooth_core::jumps::Group;
 use smooth_core::lyrics::{self, Line};
-use smooth_core::release::{Release, Version};
+use smooth_core::release::{Release, Upstream, Version};
 use smooth_core::start::{Folder, StartPins, Tile};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
@@ -395,6 +395,7 @@ pub enum Act {
     Claude(Claude),
     /// Ask for a new version now.
     LookForUpdate,
+    LookUpstream,
     Update,
     ColorPicker,
     Quit,
@@ -483,10 +484,20 @@ pub enum To {
     /// A file that was downloaded.
     File(String),
     Update,
+    Upstream,
     /// A timer that is over; whether it was one to focus.
     Timer(bool),
     /// Something in the calendar, with the address if it is a video call.
     Event(Option<String>),
+}
+
+/// The original project's release feed has no download or install state.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum UpstreamCheck {
+    #[default]
+    Idle,
+    Looking,
+    Failed,
 }
 
 /// What is known about new versions.
@@ -734,6 +745,8 @@ pub struct State {
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
     pub update: Update,
+    pub upstream: Upstream,
+    pub upstream_check: UpstreamCheck,
     /// A small picture of the desktop of each screen.
     pub desktops: std::collections::HashMap<isize, Rc<Bitmap>>,
     /// The virtual desktops, known while the bar has something to do with them.
@@ -935,6 +948,8 @@ impl State {
             found: Default::default(),
             github: vec![],
             update: Update::default(),
+            upstream: Upstream::default(),
+            upstream_check: UpstreamCheck::Idle,
             desktops: Default::default(),
             desks: Default::default(),
             wallpapers: vec![],
