@@ -13,6 +13,7 @@ use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Thu
 use smooth_core::color::Color;
 use smooth_core::config::{Backing, Corner, Edge, Island, StartAt, SwitcherAt, TrayDrop};
 use smooth_core::layout::Seat;
+use smooth_core::oled::{Light, Rest};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::{strip_rect, Strip};
@@ -233,6 +234,11 @@ pub struct Overlay {
     line: Option<(Frame, Color)>,
     /// The islands, and what opens above them.
     bars: ContainerVisual,
+    pub rest: Rest,
+    /// Black only across the space reserved for the taskbar, behind the islands.
+    blackout: SpriteVisual,
+    black: bool,
+    icon_scale: f32,
     panels: ContainerVisual,
     touch: Touch,
     style: GlassStyle,
@@ -302,11 +308,15 @@ impl Overlay {
         root.Children()?.InsertAtTop(&desk)?;
         pin(&desk, edge, m)?;
         let (bars, panels) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
+        let blackout = c.CreateSpriteVisual()?;
+        blackout.SetBrush(&c.CreateColorBrushWithColor(windows::UI::Color { A: 255, R: 0, G: 0, B: 0 })?)?;
+        blackout.SetOpacity(0.0)?;
         let touch = Touch::new(gfx, edge.turn((620.0 * scale, 150.0 * scale)), Self::glow(st))?;
         let feeler = c.CreateSpriteVisual()?;
         feeler.SetSize(Vector2 { X: 1.0, Y: 1.0 })?;
         desk.Children()?.InsertAtTop(&feeler)?;
         desk.Children()?.InsertAtTop(&touch.visual)?;
+        desk.Children()?.InsertAtTop(&blackout)?;
         desk.Children()?.InsertAtTop(&bars)?;
         desk.Children()?.InsertAtTop(&panels)?;
         let o = Overlay {
@@ -326,6 +336,10 @@ impl Overlay {
             line: None,
             filled: false,
             bars,
+            rest: Rest::default(),
+            blackout,
+            black: false,
+            icon_scale: 1.0,
             panels,
             touch,
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st), edge.inward(-1.0))?,
@@ -577,6 +591,38 @@ impl Overlay {
         line.go(px(self.edge.place((self.ctx.w, self.ctx.h), place), self.scale), SIZE.1 * self.scale / 2.0, None, time)
     }
 
+    fn dim(&mut self, st: &State, motion: Motion) -> Result<()> {
+        let (opacity, millis) = match self.rest.light {
+            Light::Normal => (0.0, 110),
+            Light::Dim => (0.52, 450),
+            Light::Black => (1.0, 650),
+        };
+        let time = if motion.reduced { Duration::ZERO } else { Duration::from_millis(millis) };
+        for (_, s) in &self.bar {
+            s.glass.shade(opacity, time)?;
+        }
+        if let Some(b) = &self.band {
+            b.shade(opacity, time)?;
+        }
+        let scale = if opacity > 0.0 { (16.0 / st.cfg.bar.icon_size).min(1.0) } else { 1.0 };
+        if self.icon_scale != scale {
+            self.lens.base(scale, time)?;
+            self.icon_scale = scale;
+        }
+        // With no reserved strip, blacken just the islands. Never cover application content between them.
+        let black = self.rest.light == Light::Black && self.strip.is_some();
+        if black {
+            let r = self.band_place(st, 0.0);
+            self.blackout.SetOffset(Vector3 { X: r.x, Y: r.y, Z: 0.0 })?;
+            self.blackout.SetSize(Vector2 { X: r.w, Y: r.h })?;
+        }
+        if self.black != black {
+            smooth_compose::glass::fade(&self.blackout, None, if black { 1.0 } else { 0.0 }, time, Duration::ZERO)?;
+            self.black = black;
+        }
+        Ok(())
+    }
+
     /// Bring everything on this screen in line with the state.
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
         let sh = self.gfx.shared.clone();
@@ -611,6 +657,12 @@ impl Overlay {
             let (x, y) = edge.inward(-layout::sink(st));
             for (_, r) in places.iter_mut().filter(|p| edge.upright() || p.1.h <= views::bar::PILL_H) {
                 *r = r.offset(x, y);
+            }
+        }
+        if self.rest.shift != (0, 0) && held.is_none() && grown.is_none() {
+            let (dx, dy) = self.rest.offset(edge, (self.ctx.w, self.ctx.h), self.scale, places.iter().map(|p| p.1));
+            for (_, r) in &mut places {
+                *r = r.offset(dx, dy);
             }
         }
         // The point of a place that is closest to the edge.
@@ -717,6 +769,7 @@ impl Overlay {
         }
 
         self.unite(st, motion, held.map(|h| h.0))?;
+        self.dim(st, motion)?;
         self.trace(st, motion)?;
         self.feel(st)?;
         if first {
@@ -1557,6 +1610,30 @@ fn pixels(r: Rect, scale: f32, (x, y): (i32, i32)) -> Option<[i16; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Exercise the real composition expressions without creating a window or touching Explorer.
+    #[test]
+    #[ignore = "requires an interactive Windows graphics session"]
+    fn oled_compositor_rest_and_wake() -> Result<()> {
+        use windows::Win32::System::WinRT::*;
+        unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
+        let _queue =
+            unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
+        let gfx = Gfx::new()?;
+        let glass = Glass::new(&gfx, (1920.0, 1080.0))?;
+        glass.move_to(Shape { rect: rect(300.0, 990.0, 400.0, 48.0), radius: 24.0 }, None)?;
+        glass.show()?;
+        let lens = Lens::new(&gfx)?;
+        let icon = gfx.compositor.CreateContainerVisual()?;
+        glass.above.Children()?.InsertAtTop(&icon)?;
+        lens.attach(&icon.cast()?, 92.0, 1.4, false)?;
+        for (shade, scale) in [(0.52, 16.0 / 26.0), (1.0, 16.0 / 26.0), (0.0, 1.0)] {
+            glass.shade(shade, Duration::from_millis(100))?;
+            lens.base(scale, Duration::from_millis(100))?;
+            glass.resize_overlay(2560.0, 1440.0)?;
+        }
+        Ok(())
+    }
+
     #[test]
     fn an_icon_has_a_place_on_the_desktop() {
         let icon = rect(300.0, 20.0, 24.0, 24.0);

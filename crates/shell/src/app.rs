@@ -21,6 +21,7 @@ use smooth_core::edit::TextBox;
 use smooth_core::i18n::{comma, pair, tr};
 use smooth_core::jumps::{has_recent, Group};
 use smooth_core::lyrics::{self, Song};
+use smooth_core::oled::{Activity, Light, Rest};
 use smooth_core::release::{Memory, News, Version};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
@@ -684,6 +685,9 @@ impl App {
             }
             self.tell();
             self.aside();
+        }
+        let black = self.oled();
+        if self.dirty != 0 {
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
             if self.renew_tip() {
@@ -694,7 +698,8 @@ impl App {
             self.end_peek();
         }
         let now = Instant::now();
-        let mut next = None::<Instant>;
+        // Input in other programs need not send us a message. Check for wake only while black.
+        let mut next = black.then(|| now + Duration::from_millis(200));
         for s in &mut self.screens {
             if let Some(t) = s.tick(now) {
                 next = Some(next.map_or(t, |n| n.min(t)));
@@ -703,6 +708,46 @@ impl App {
         // Scrolling paints on its own, without a refresh.
         self.fetch();
         self.timers.iter().map(|t| t.1).chain(next).min()
+    }
+
+    /// Reuse the normal event loop, including its regular check for fullscreen apps
+    /// and minute tick. Only a change of appearance needs a layout pass.
+    fn oled(&mut self) -> bool {
+        let bar = &self.st.cfg.bar;
+        let mut black = false;
+        let mut idle = None;
+        for s in &mut self.screens {
+            let next = if bar.oled && s.side == Side::Here {
+                let hovering = self.hover.is_some_and(|h| h.0 == s.input) || self.pointer.is_some_and(|(w, x, y)| w == s.input && s.on_band(&self.st, x, y));
+                let using_bar = self.shown.panel.as_ref().is_some_and(|p| p.monitor == s.m.id)
+                    || self.shown.menu.as_ref().is_some_and(|p| p.monitor == s.m.id)
+                    || self.focus.is_some_and(|f| f.0 == s.input)
+                    || !matches!(self.grab, crate::input::Grab::None)
+                    || self.dropping;
+                s.rest.next(
+                    bar,
+                    Activity {
+                        screen: self.st.key(s.m.id),
+                        primary: s.m.primary,
+                        high_contrast: self.st.contrast.is_some(),
+                        reduced_motion: self.motion.reduced || self.st.saving(),
+                        using_bar,
+                        hovering,
+                        playing: self.st.track.as_ref().is_some_and(|t| t.playing),
+                        idle_seconds: *idle.get_or_insert_with(util::idle_seconds),
+                        minute: self.st.now.div_euclid(60),
+                    },
+                )
+            } else {
+                Rest::default()
+            };
+            if s.rest != next {
+                s.rest = next;
+                self.dirty |= topic::CLOCK;
+            }
+            black |= next.light == Light::Black;
+        }
+        black && self.visible
     }
 
     /// The pill of an upright bar says in full what has just begun, before it goes on in short.

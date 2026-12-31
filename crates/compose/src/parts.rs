@@ -362,6 +362,7 @@ impl Lens {
         let props = gfx.compositor.CreatePropertySet()?;
         props.InsertScalar(h!("x"), 0.0)?;
         props.InsertScalar(h!("k"), 0.0)?;
+        props.InsertScalar(h!("base"), 1.0)?;
         Ok(Lens { props })
     }
     /// Let a visual centred at `x` (in the lens' coordinates) grow up to `max` times. `down`: the icons stand below each
@@ -370,7 +371,8 @@ impl Lens {
         let c = v.Compositor()?;
         let d = if down { 'Y' } else { 'X' };
         let near = format!("Max(0, 1 - Abs(this.Target.Offset.{d} + this.Target.Size.{d} / 2 - l.x) / r)");
-        let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1)")))?;
+        let size = format!("l.base + l.k * m * {near} * {near} * (3 - 2 * {near})");
+        let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3({size}, {size}, 1)")))?;
         e.SetReferenceParameter(h!("l"), &self.props)?;
         e.SetScalarParameter(h!("r"), reach)?;
         e.SetScalarParameter(h!("m"), max - 1.0)?;
@@ -381,10 +383,17 @@ impl Lens {
     }
     /// 1 while the pointer is over the bar, 0 otherwise.
     pub fn strength(&self, k: f32, time: Duration) -> Result<()> {
+        self.animate(h!("k"), k, time)
+    }
+    /// Resting size of the pictures. The interactive slots keep their full size.
+    pub fn base(&self, k: f32, time: Duration) -> Result<()> {
+        self.animate(h!("base"), k, time)
+    }
+    fn animate(&self, name: &HSTRING, k: f32, time: Duration) -> Result<()> {
         let c = self.props.Compositor()?;
         let a = c.CreateScalarKeyFrameAnimation()?;
         a.InsertKeyFrame(1.0, k)?;
         a.SetDuration(span(time.max(Duration::from_millis(1))))?;
-        self.props.StartAnimation(h!("k"), &a)
+        self.props.StartAnimation(name, &a)
     }
 }

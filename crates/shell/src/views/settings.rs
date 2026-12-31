@@ -7,7 +7,7 @@ use crate::ui::*;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
 use smooth_core::i18n::{capital, english, percent, plural, tr, weekday_alone};
-use smooth_core::release::Version;
+use smooth_core::release::{Version, REPO};
 use smooth_core::search::mentions;
 use smooth_core::stash::Stash;
 use smooth_core::tasks::Aside;
@@ -369,6 +369,10 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.screens",
             "bar.apps_on",
             "bar.floating_panels",
+            "bar.oled",
+            "bar.oled_all_screens",
+            "bar.oled_motion",
+            "bar.oled_away_minutes",
             "bar.hide",
             "bar.edge_glow",
             "bar.line",
@@ -659,6 +663,12 @@ fn bar(l: &mut List) {
     let cfg = &st.cfg;
     if let Some(key) = only(l) {
         if has_bar(l, &key) {
+            if cfg.bar.oled {
+                let primary = st.displays.first().is_some_and(|d| d.key == key);
+                let screen = key.clone();
+                let toggle = Act::Set(Rc::new(move |c| c.bar.toggle_oled_on(&screen, primary)));
+                l.switch(tr("OLED protection"), tr("Dim the bar until the pointer returns"), cfg.bar.oled_on(&key, primary), toggle);
+            }
             let (now, all) = (cfg.bar.hide_on(&key), cfg.bar.hide);
             // What is like on the other screens goes on following them.
             hiding(l, now, |h| {
@@ -668,6 +678,15 @@ fn bar(l: &mut List) {
             hiding_note(l, now);
         }
         return;
+    }
+    l.section("OLED");
+    l.toggle(tr("OLED protection"), tr("Dim the bar until the pointer returns"), cfg.bar.oled, |c| c.bar.oled ^= true);
+    if cfg.bar.oled {
+        if cfg.bar.all_screens {
+            l.pick(tr("Display"), "", picks!(cfg.bar.oled_all_screens, bar.oled_all_screens; tr("Main screen") => false, tr("All screens") => true));
+        }
+        l.toggle(tr("Pixel shift"), "", cfg.bar.oled_motion, |c| c.bar.oled_motion ^= true);
+        l.pick(tr("Fade to black when idle"), tr("Minutes"), picks!(cfg.bar.oled_away_minutes, bar.oled_away_minutes; tr("Off") => 0, "1" => 1, "5" => 5, "10" => 10, "30" => 30, "60" => 60));
     }
     l.section(tr("Position"));
     l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top, tr("Left") => Edge::Left, tr("Right") => Edge::Right));
@@ -1362,7 +1381,9 @@ fn privacy(l: &mut List) {
 fn about(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
-    l.section(smooth_core::APP);
+    l.section("Smooth OLED");
+    let builds = format!("https://github.com/{REPO}/actions/workflows/ci.yml?query=branch%3Aoled");
+    l.button(tr("Downloads"), &format!("{REPO} · oled"), "GitHub Actions", Act::Url(builds));
     let u = &st.update;
     let title = format!("{} {}", tr("Version"), Version::own());
     let last = || u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));
@@ -1371,6 +1392,7 @@ fn about(l: &mut List) {
         (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
         (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
         (Stage::Failed(e), _) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
+        (Stage::Rest, None) if u.looked.is_some() && u.release.is_none() => l.button(&title, &last(), tr("Look again"), Act::LookForUpdate),
         (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
         (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
     }

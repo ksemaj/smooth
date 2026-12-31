@@ -11,6 +11,7 @@ env:
 jobs:
   # Everything that runs code of others, such as the build scripts of libraries, happens here and may only read.
   build:
+    if: github.repository == 'fursonek/smooth'
     strategy:
       matrix:
         include:
@@ -54,6 +55,7 @@ jobs:
 
   # Only this may write, and it runs nothing but the steps below.
   publish:
+    if: github.repository == 'fursonek/smooth'
     needs: build
     runs-on: ubuntu-latest
     permissions:

@@ -118,6 +118,8 @@ pub struct Glass {
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
+    /// Optional shade above both the glass and its contents, clipped to the same outline.
+    shade: RefCell<Option<(SpriteVisual, f32)>>,
 }
 
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
@@ -197,7 +199,30 @@ impl Glass {
             lifted: Cell::new((0.0, 0.0)),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
+            shade: RefCell::new(None),
         })
+    }
+
+    /// Dimming the entire visual by opacity alone would let bright windows shine through.
+    pub fn shade(&self, opacity: f32, time: Duration) -> Result<()> {
+        let mut shade = self.shade.borrow_mut();
+        if shade.is_none() && opacity > 0.0 {
+            let c = &self.gfx.compositor;
+            let v = c.CreateSpriteVisual()?;
+            v.SetBrush(&c.CreateColorBrushWithColor(windows::UI::Color { A: 255, R: 0, G: 0, B: 0 })?)?;
+            v.SetOpacity(0.0)?;
+            v.SetSize(self.rim.Size()?)?;
+            v.SetClip(&self.content.Parent()?.Clip()?)?;
+            self.root.Children()?.InsertAtTop(&v)?;
+            *shade = Some((v, 0.0));
+        }
+        if let Some((v, was)) = shade.as_mut() {
+            if *was != opacity {
+                fade(v, None, opacity, time, Duration::ZERO)?;
+                *was = opacity;
+            }
+        }
+        Ok(())
     }
 
     /// For glass that lies on other glass. The live backdrop only knows what is behind the window, so
@@ -281,6 +306,9 @@ impl Glass {
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
         let s = Vector2 { X: w, Y: h };
+        if let Some((v, _)) = self.shade.borrow().as_ref() {
+            v.SetSize(s)?;
+        }
         self.rim.SetSize(s)?;
         self.content.Parent()?.cast::<Visual>()?.SetSize(s)
     }

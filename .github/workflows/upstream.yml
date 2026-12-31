@@ -1,0 +1,90 @@
+name: Check for Smooth releases
+on:
+  schedule:
+    - cron: '23 12 * * *'
+  workflow_dispatch:
+
+permissions: {}
+concurrency: smooth-upstream
+
+jobs:
+  propose:
+    if: github.repository == 'ksemaj/smooth' && github.ref == 'refs/heads/oled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      update: ${{ steps.sync.outputs.update }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+      # Never build or execute upstream code in this job. Only the proposal branch is pushed.
+      - name: Propose the latest stable release
+        id: sync
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s inherit_errexit
+          tag=$(gh api repos/fursonek/smooth/releases/latest --jq .tag_name)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git fetch --no-tags https://github.com/fursonek/smooth.git "refs/tags/$tag"
+          release=$(git rev-parse 'FETCH_HEAD^{commit}')
+          if git merge-base --is-ancestor "$release" "$GITHUB_SHA"; then
+            echo "Smooth $tag is already included in OLED." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git merge-base "$release" "$GITHUB_SHA" >/dev/null
+          branch=updates/smooth
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          # Work only on Git objects. Leave the trusted working directory untouched and
+          # keep this fork's workflows, including the publishing guard, out of the update.
+          with_workflows() {
+            git read-tree "$1"
+            git restore --source="$2" --staged -- .github/workflows
+            git write-tree
+          }
+          previous=$(git rev-parse --verify --quiet "refs/remotes/origin/$branch" || true)
+          if [[ -n "$previous" ]] && git merge-base --is-ancestor "$release" "$previous"; then
+            update=$previous
+          else
+            tree=$release
+            parents=(-p "$release")
+            if [[ -n "$previous" ]]; then
+              # Retain manual conflict resolutions on the proposal branch. Stop if those conflict.
+              snapshot=$(with_workflows "$release" "$previous")
+              incoming=$(git commit-tree "$snapshot" -p "$release" -m "$tag")
+              tree=$(git merge-tree --write-tree "$previous" "$incoming") || { echo "$tree"; exit 1; }
+              parents=(-p "$previous" -p "$release")
+            fi
+            tree=$(with_workflows "$tree" "$GITHUB_SHA")
+            update=$(git commit-tree "$tree" "${parents[@]}" -m "Track Smooth $tag and retain OLED workflows")
+            git push origin "$update:refs/heads/$branch"
+          fi
+          repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          compare="$repo/compare/oled...$branch?quick_pull=1&title=Update+Smooth+OLED+to+$tag"
+          {
+            echo "### [Smooth $tag](https://github.com/fursonek/smooth/releases/tag/$tag) is available"
+            echo "The fork owner can [open a pull request into oled]($compare). An existing pull request follows this branch automatically."
+            echo "Review the changes and Windows checks, then use **Create a merge commit** to preserve release history. The next successful oled build includes the downloadable executable."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$update" != "$previous" || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo "update=$update" >> "$GITHUB_OUTPUT"
+          else
+            echo "This proposal is unchanged. Run this workflow manually to repeat the checks." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  # Test the exact proposal before review, with a read-only token and no secrets.
+  verify:
+    needs: propose
+    if: needs.propose.outputs.update
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      update: ${{ needs.propose.outputs.update }}

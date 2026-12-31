@@ -1,7 +1,25 @@
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
-<h1 align="center">Smooth</h1>
-<p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
-<p align="center"><a href="https://github.com/fursonek/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
+<h1 align="center">Smooth OLED</h1>
+<p align="center">An independent Windows 11 fork of <a href="https://github.com/fursonek/smooth">Smooth</a> with a dimmer taskbar at rest.</p>
+<p align="center"><a href="https://github.com/ksemaj/smooth/actions/workflows/ci.yml?query=branch%3Aoled">Windows builds</a> · <a href="https://github.com/ksemaj/smooth/actions/workflows/upstream.yml">Update checks</a> · <a href="CHANGELOG.md">Upstream changes</a></p>
+
+## OLED settings
+
+Open **Settings → Bar → OLED**. Protection starts on the main screen. Choose **All screens** to extend it, or use **Settings for** to change a single monitor.
+
+- At rest, a dark shade covers each island and app icons shrink to 16 logical pixels. Hovering restores their normal appearance. A parked pointer dims again after 15 seconds without input.
+- **Pixel shift** moves the resting bar by up to two physical pixels in each direction, changing position once a minute. The buttons move with it. Motion pauses during interaction and turns off with reduced motion or power saving.
+- **Fade to black when idle** defaults to 10 minutes. Choose a different delay or **Off**. A media session reporting playback keeps the bar dim. An open panel or menu keeps its controls visible. Keyboard or pointer input wakes the bar.
+
+The effect applies to Smooth's bar only. Windows high contrast takes priority. These features reduce exposure to static elements and cannot guarantee against burn-in.
+
+![The OLED section in Settings, with the main screen selected and a ten-minute idle delay](docs/images/oled-settings.png)
+
+### Keeping the fork current
+
+GitHub checks for stable upstream releases daily. When a newer version appears, the [update run](https://github.com/ksemaj/smooth/actions/workflows/upstream.yml) stages it on `updates/smooth` and tests it together with `oled` on Windows.
+Use the link in the run summary to open a pull request. Review it, resolve conflicts if needed, then choose **Create a merge commit** so the workflow remembers the upstream release.
+The next successful build on `oled` provides the updated executable. The workflow keeps this fork's GitHub Actions files. Review any upstream workflow changes separately.
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
@@ -163,8 +181,7 @@ Replacing a part of the system is only acceptable if it can never leave you with
 
 ## Getting it
 
-Download `smooth.exe` from the [latest release](https://github.com/fursonek/smooth/releases/latest), or `smooth-arm64.exe` for a PC with
-an ARM processor. It is one file:
+While signed into GitHub, open a successful [Windows build on oled](https://github.com/ksemaj/smooth/actions/workflows/ci.yml?query=branch%3Aoled), download **smooth-oled-x64** under Artifacts, and extract `smooth.exe`. Quit any running copy of Smooth before starting this one.
 
 ```
 smooth.exe --try        beside the Windows taskbar, no keys taken
@@ -174,22 +191,8 @@ smooth.exe --install    copies it to your programs, with a shortcut
 
 The last one is also a button under *Settings → General* while Smooth is not installed.
 
-The file is not signed, so Windows may warn about it the first time. To build it yourself, get [Rust](https://rustup.rs) and the
-Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.
-
-**If Microsoft Defender calls it a trojan**, first check that your file is the published one. In PowerShell, this should print the sum
-that the [release page](https://github.com/fursonek/smooth/releases) shows next to the file:
-
-```
-(Get-FileHash .\smooth.exe -Algorithm SHA256).Hash
-```
-
-If it differs, do not run the file. If it is the same, you have the published file, and Microsoft can look at it again: send it as
-a [suspected false alarm](https://www.microsoft.com/wdsi/filesubmission), with the name Defender gave. Names that end in `!ml` come from
-machine learning and not from a known virus, but only Microsoft can take the detection back. Please leave Defender switched on.
-
-From 0.6.0 on, each release also carries a proof that GitHub built it from this source:
-`gh attestation verify smooth.exe -R fursonek/smooth`.
+The executable is unsigned. Keep Windows security protections enabled. To build from the `oled` branch, install [Rust](https://rustup.rs) and the
+Visual Studio C++ build tools, then run `cargo build --release --locked -p smooth-shell`. The program is in `target\release`.
 
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest live in
 `%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand, and a change counts as soon as the file is saved. They are only deleted if you say so.
@@ -197,9 +200,8 @@ From 0.6.0 on, each release also carries a proof that GitHub built it from this 
 
 Needs Windows 11, on x64 or ARM64. It is made on build 26300 and used on others.
 
-**Updates** come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
-it. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place
-again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
+**Settings → About → Downloads** links to this fork's builds. The optional in-app updater only accepts releases published by `ksemaj/smooth`.
+GitHub Actions artifacts are separate downloads. No update installs automatically.
 
 ## What it costs
 
@@ -225,7 +227,7 @@ else talks to the network only once you switch it on:
 
 | | |
 |---|---|
-| New versions | nothing about you or your computer, to [GitHub](https://github.com/fursonek/smooth/releases) |
+| New versions | nothing about you or your computer, to [GitHub](https://github.com/ksemaj/smooth/releases) |
 | Weather, and the air if you ask for it | what you type to find your town, then its coordinates (or those of where you are, to about a kilometre, if you choose that), to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |

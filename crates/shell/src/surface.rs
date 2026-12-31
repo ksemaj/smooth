@@ -798,9 +798,8 @@ impl Page {
                     if fresh && s.magnify {
                         let ground = edge.anchor();
                         holder.SetCenterPoint(Vector3 { X: r.w * ground.0, Y: r.h * ground.1, Z: 0.0 })?;
-                        if cx.st.cfg.bar.magnify && !cx.motion.reduced {
-                            cx.lens.attach(&holder.cast()?, 92.0 * k, cx.st.cfg.bar.grows(), edge.upright())?;
-                        }
+                        let growth = if cx.st.cfg.bar.magnify && !cx.motion.reduced { cx.st.cfg.bar.grows() } else { 1.0 };
+                        cx.lens.attach(&holder.cast()?, 92.0 * k, growth, edge.upright())?;
                     }
                     if self.held.as_deref() != Some(&s.key) {
                         glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;

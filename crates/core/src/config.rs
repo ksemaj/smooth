@@ -484,6 +484,14 @@ pub struct Bar {
     pub apps_on: AppsOn,
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
+    /// Dim the resting bar and enable its OLED options.
+    pub oled: bool,
+    /// Protect the bars on other screens as well as the main one.
+    pub oled_all_screens: bool,
+    /// Move the resting bar by a few pixels over time.
+    pub oled_motion: bool,
+    /// Minutes without input before the bar goes black. Zero leaves it visible.
+    pub oled_away_minutes: u32,
     pub hide: Hide,
     /// The edge lights up under the pointer that calls the bar.
     pub edge_glow: bool,
@@ -568,6 +576,9 @@ pub struct OnScreen {
     pub off: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hide: Option<Hide>,
+    /// Override the choice of OLED screens while protection is enabled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oled: Option<bool>,
     /// Islands that are left out there.
     pub without: Vec<Island>,
 }
@@ -614,6 +625,18 @@ impl Bar {
     }
     pub fn hide_on(&self, screen: &str) -> Hide {
         self.screens.get(screen).and_then(|s| s.hide).unwrap_or(self.hide)
+    }
+    pub fn oled_on(&self, screen: &str, primary: bool) -> bool {
+        self.oled && self.screens.get(screen).and_then(|s| s.oled).unwrap_or(primary || self.oled_all_screens)
+    }
+    /// Returning to the shared choice makes this screen follow it again.
+    pub fn toggle_oled_on(&mut self, screen: &str, primary: bool) {
+        if !self.oled {
+            return;
+        }
+        let on = !self.oled_on(screen, primary);
+        let inherit = primary || self.oled_all_screens;
+        self.on_screen(screen, |s| s.oled = (on != inherit).then_some(on));
     }
     /// Whether an island that is on the bar is on that of this screen too.
     pub fn is_on(&self, i: Island, screen: &str) -> bool {
@@ -764,6 +787,7 @@ impl Bar {
             *keys = keys.iter().map(|k| lasting(k)).filter(|k| seen.insert(k.clone())).collect();
         }
         self.tray_hidden.retain(|k| !self.tray_pins.contains(k));
+        self.oled_away_minutes = self.oled_away_minutes.min(60);
         self.distance = if self.distance.is_finite() { self.distance.clamp(0.0, Bar::DISTANCE_MAX).round() } else { 8.0 };
         self.growth = if self.growth.is_finite() { self.growth.clamp(Bar::GROWTH_MIN, Bar::GROWTH_MAX) } else { 1.4 };
         self.recent = self.recent.min(Bar::RECENT_MAX);
@@ -1139,6 +1163,10 @@ impl Default for Bar {
             screens: BTreeMap::new(),
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
+            oled: true,
+            oled_all_screens: false,
+            oled_motion: true,
+            oled_away_minutes: 10,
             hide: Hide::Never,
             edge_glow: true,
             line: false,
@@ -1501,6 +1529,38 @@ mod tests {
         assert_eq!(new, Config { look: Look { tint: Look::default().tint, ..c.look.clone() }, bar: Bar { hide: Bar::default().hide, ..c.bar.clone() }, ..c.clone() });
         assert_eq!(c.reset(&["bar.pins", "bar.none", "none.at_all"]).bar.pins, None);
         assert_eq!((c.bar.zone(Island::Tray), c.reset(&["bar.order"]).bar.zone(Island::Tray)), (None, Some(Zone::Middle)));
+    }
+    #[test]
+    fn oled_defaults_apply_to_existing_bars_and_choices_survive_a_restart() {
+        let old = Config::parse("[bar]\nedge = 'top'").bar;
+        assert_eq!((old.edge, old.oled, old.oled_all_screens, old.oled_motion, old.oled_away_minutes), (Edge::Top, true, false, true, 10));
+        let c = Config::parse("[bar]\noled = false\noled_all_screens = true\noled_motion = false\noled_away_minutes = 0");
+        assert!(!c.bar.oled && c.bar.oled_all_screens && !c.bar.oled_motion);
+        assert_eq!(c.bar.oled_away_minutes, 0);
+        assert_eq!(Config::parse(&c.text().unwrap()), c);
+        assert_eq!(Config::parse("[bar]\noled_away_minutes = 999").bar.oled_away_minutes, 60);
+    }
+    #[test]
+    fn oled_can_protect_only_a_secondary_screen_and_respects_the_master_switch() {
+        let mut c = Config::default();
+        let bar = &mut c.bar;
+        let selected = |b: &Bar| [b.oled_on("desk", true), b.oled_on("tv", false), b.oled_on("side", false)];
+        assert_eq!(selected(bar), [true, false, false]);
+        bar.toggle_oled_on("desk", true);
+        bar.toggle_oled_on("tv", false);
+        assert_eq!(selected(bar), [false, true, false]);
+        bar.oled = false;
+        bar.toggle_oled_on("desk", true);
+        assert_eq!(selected(bar), [false; 3]);
+        bar.oled = true;
+        bar.oled_all_screens = true;
+        assert_eq!(selected(bar), [false, true, true]);
+        let mut saved = Config::parse(&c.text().unwrap()).bar;
+        saved.oled_all_screens = false;
+        assert_eq!(selected(&saved), [false, true, false]);
+        saved.toggle_oled_on("desk", true);
+        saved.toggle_oled_on("tv", false);
+        assert!(saved.screens.is_empty());
     }
     #[test]
     fn timers_of_ones_own_stay_sensible() {
